@@ -1455,16 +1455,10 @@ func (r *raft) handleReplicateMessage(m pb.Message) error {
 	if err != nil {
 		return err
 	}
-	if ok {
-		if _, err := r.log.tryAppend(m.LogIndex, m.Entries); err != nil {
-			return err
-		}
-		lastIdx := m.LogIndex + uint64(len(m.Entries))
-		r.log.commitTo(min(lastIdx, m.Commit))
-		resp.LogIndex = lastIdx
-	} else {
-		plog.Debugf("%s rejected Replicate index %d term %d from %s",
-			r.describe(), m.LogIndex, m.Term, ReplicaID(m.From))
+	limited := r.rl.RateLimited()
+	if !ok || limited {
+		plog.Debugf("%s rejected Replicate index %d term %d from %s, limited %t",
+			r.describe(), m.LogIndex, m.Term, ReplicaID(m.From), limited)
 		resp.Reject = true
 		resp.LogIndex = m.LogIndex
 		resp.Hint = r.log.lastIndex()
@@ -1478,6 +1472,13 @@ func (r *raft) handleReplicateMessage(m pb.Message) error {
 			}
 			r.events.ReplicationRejected(info)
 		}
+	} else {
+		if _, err := r.log.tryAppend(m.LogIndex, m.Entries); err != nil {
+			return err
+		}
+		lastIdx := m.LogIndex + uint64(len(m.Entries))
+		r.log.commitTo(min(lastIdx, m.Commit))
+		resp.LogIndex = lastIdx
 	}
 	r.send(resp)
 	return nil
